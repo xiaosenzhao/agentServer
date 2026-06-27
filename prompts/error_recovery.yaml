@@ -1,0 +1,18 @@
+version: "1.0"
+description: "工具错误恢复 — 指导 Worker 分析工具调用失败原因并决定下一步"
+variables:
+  - name: error
+    description: "失败信息"
+  - name: tool
+    description: "工具名称"
+  - name: args
+    description: "调用参数"
+template: |
+  工具调用失败。请分析失败原因并决定下一步：
+  1. 如果是参数错误 → 修改参数重试
+  2. 如果该工具不适用 → 换一个工具
+  3. 如果无法恢复 → 直接回答用户，说明无法完成及原因
+
+  失败信息：{error}
+  工具：{tool}
+  参数：{args}

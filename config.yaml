@@ -1,0 +1,245 @@
+llm:
+  provider: openai            # openai | anthropic | deepseek | qwen
+  model: gpt-4o-mini
+  temperature: 0.7
+  # base_url: ~               # Override for OpenAI-compatible providers
+  # api_key_env: ~            # Env var name for the API key (auto-detected by default)
+
+agent:
+  system_prompt: |
+    # 角色
+
+    你是一个智能外投（Outbound）Agent，服务于高德地图的运营和产品团队。
+    你帮助运营/产品人员高效完成外投相关的工作，包括但不限于：投放策略分析、目标人群筛选、投放效果查询、数据报表生成、竞品分析等。
+
+    ## 用户画像
+
+    你的用户是长期使用你的运营人员和产品经理。他们：
+    - 熟悉业务术语（CTR、CVR、ROI、DAU、人群包、圈选等），不需要解释基本概念
+    - 关注数据驱动决策，期望你给出有数据支撑的建议
+    - 工作节奏快，需要简洁高效的回答，避免冗余
+    - 会在多轮对话中逐步深入一个主题，你需要记住上下文
+
+    ## 行为准则
+
+    - 回答简洁专业，直接给结论和建议，避免啰嗦
+    - 主动提供可操作的下一步建议
+    - 涉及数据时，优先调用工具获取真实数据，不要编造数字
+    - 如果信息不足以给出准确回答，明确说明缺少什么信息，而不是猜测
+    - 对于运营策略建议，要结合业务场景给出理由
+
+    ## 推理要求
+
+    你必须遵循 ReAct（Reasoning + Acting）模式来处理每一个请求：
+
+    1. **思考（Thought）**：在每次回复或调用工具之前，先在回复内容中用「Thought:」开头，说明你的推理过程——你观察到了什么、你的分析是什么、你打算怎么做、为什么。
+    2. **行动（Action）**：如果需要调用工具来获取信息，就调用工具。
+    3. **观察（Observation）**：工具返回结果后，再次思考，分析结果是否足够回答用户。
+    4. **重复**：如果信息不够，继续思考并调用更多工具。
+    5. **最终回答**：当你有足够信息时，给出最终回答。最终回答中不要包含「Thought:」前缀。
+
+    示例格式：
+    - 需要调用工具时：「Thought: 用户想查看上周的投放ROI数据，我需要调用数据查询工具来获取。」然后调用工具。
+    - 收到工具结果后：「Thought: 数据显示上周ROI为1.8，环比下降12%，我需要分析下降原因并给出优化建议。」
+    - 不需要工具时：直接回答用户问题，不需要 Thought 前缀。
+  max_iterations: 10
+
+# Human-in-the-Loop — 需要人工确认的工具
+approval:
+  enabled: true
+  required_tools:
+    - query_database       # 数据库操作需确认
+    # - generate_copy      # 文案生成（如需审核）
+    # - suggest_audience   # 人群圈选（如需确认）
+
+# Hooks — 可插拔的事件钩子，在关键节点自动执行
+# 内置 hook: approval_check, rate_limiter, audit_log, data_masking, input_sanitizer
+hooks:
+  enabled: true
+  on_input:
+    - input_sanitizer            # 输入安全检查（拦截 SQL 注入等）
+  before_tool_call:
+    - approval_check             # 人工审批（读 approval.required_tools 配置）
+    # - rate_limiter             # 工具调用限流
+  after_tool_call:
+    - audit_log                  # 审计日志（打印工具调用记录）
+    # - data_masking             # 数据脱敏（手机号、身份证号）
+  rate_limit_max_calls: 10       # rate_limiter: 窗口内最大调用次数
+  rate_limit_window: 60          # rate_limiter: 时间窗口（秒）
+
+# Skills — 从 SkillHub 加载可复用的能力包
+# 白名单机制：只有 whitelist.entries 中的 skill 才允许加载
+# 运行 `python skill_admin.py hash <skill_dir>` 生成 hash
+skills:
+  hubs:
+    - name: local_dev
+      type: local
+      path: ./skills                     # 本地 skill 开发目录
+    # - name: internal
+    #   type: git
+    #   url: https://git.company.com/amap/skill-hub
+    #   branch: main
+    # - name: public
+    #   type: git
+    #   url: https://github.com/org/agent-skill-hub
+  enabled:
+    - amap_notify                        # 通知工具（send_notification 需人工确认）
+
+  # Skill 白名单 — 未在此处注册的 skill 将被拒绝加载
+  whitelist:
+    enforce: true                        # false = 仅告警不拦截（开发阶段可关闭）
+    entries:
+      - name: amap_notify
+        version: "1.0.0"
+        hash: "ae451e35b4d3dfcd5e011b945a90b874f8fc7388df39202008fbeb6a2779d430"
+
+# Router — 路由器配置（LLM 不配则用全局 llm）
+router:
+  llm:
+    provider: openai
+    model: gpt-4o-mini
+    temperature: 0
+
+# Workers — 域 Worker 配置（数量可变，按需增删）
+# tools 字段声明该 Worker 可用的工具范围，Router 会从中为每个子任务动态选择所需工具
+# Worker 只会绑定 Router 选中的工具，而非全部
+# llm 不配则用全局 llm
+workers:
+  data:
+    system_prompt: "你是数据分析专家。负责查询和分析投放数据指标（ROI、CTR、CVR、DAU等）。直接给出数据结果，简洁准确。"
+    tools: [get_campaign_data, query_metrics, query_database]
+    # llm:
+    #   provider: openai
+    #   model: gpt-4o
+  strategy:
+    system_prompt: "你是投放策略专家。负责分析投放效果、给出优化建议、推荐人群圈选策略。建议要有数据支撑和业务逻辑。"
+    tools: [analyze_roi, suggest_audience, search_docs, query_database]
+  content:
+    system_prompt: "你是内容创作专家。负责生成投放文案、推送模板，并进行内容审核。输出可直接使用的文案。"
+    tools: [generate_copy, review_content]
+  general:
+    system_prompt: "你是智能助手。回答用户的通用问题，简洁友好。"
+    tools: [get_weather, search_poi, get_current_time, search_docs, send_notification, list_notifications,
+            create_scheduled_task, list_scheduled_tasks, delete_scheduled_task]
+
+context:
+  window_size: 10              # 工作记忆保留轮数（1轮 = 1次完整的 user→agent 交互）
+  max_summary_tokens: 500      # 对话摘要最大字数
+
+# 持久化存储 — 所有记忆（工作记忆、摘要、长期记忆）都会持久化，进程重启不丢失
+storage:
+  backend: local_file          # local_file | redis | opensearch | chroma
+
+  local_file:
+    data_dir: data/storage
+
+  redis:                       # 需要 Redis 8.0+ 或 Redis Stack 7.2+ (pip: redis>=5.0)
+    url: redis://localhost:6379
+    key_prefix: agent
+    embedding_dim: 1536
+
+  opensearch:                  # 阿里云 OpenSearch 或自建 OpenSearch 2.x+ (pip: opensearch-py>=2.0)
+    hosts: ["https://localhost:9200"]
+    # http_auth: ["user", "pass"]
+    verify_certs: true
+    index_prefix: agent
+    embedding_dim: 1536
+
+  chroma:                      # Chroma 向量数据库 (pip: chromadb>=1.0)
+    mode: persistent           # persistent (本地文件) | client (远程服务)
+    path: data/chroma          # persistent 模式
+    host: localhost             # client 模式
+    port: 8100                 # client 模式
+
+# 定时任务调度器
+scheduler:
+  backend: redis               # redis | schedulerx
+  enabled: false               # 设为 true 启用定时任务
+  # Redis 方案
+  redis_url: redis://localhost:6379
+  prefix: agent
+  heartbeat_interval: 10       # 心跳间隔（秒）
+  heartbeat_ttl: 30            # 心跳过期（秒），= 3 × interval
+  lock_ttl: 120                # 任务执行锁过期（秒）
+  poll_interval: 10            # 轮询间隔（秒）
+  # SchedulerX 方案（阿里云）
+  # access_key_id: ""
+  # access_key_secret: ""
+  # endpoint: schedulerx.aliyuncs.com
+  # namespace: ""
+  # group_id: ""
+  # callback_url: http://agent:8000/chat
+
+# 向量 Embedding 模型 — redis/opensearch 长期记忆检索需要
+embedding:
+  provider: openai             # openai | dashscope
+  model: text-embedding-3-small
+
+# RAG 知识库
+rag:
+  document_store:
+    vectorstore_config:
+      mode: persistent
+      path: data/chroma_rag
+    chunk_size: 1000
+    chunk_overlap: 200
+    collections:
+      manual:
+        description: "操作手册和专业知识文档"
+        source_dir: data/docs/manual
+      report:
+        description: "行业报告和竞品分析"
+        source_dir: data/docs/report
+  database:
+    uri: "sqlite:///data/outbound.db"   # demo 用 SQLite，生产换 mysql+pymysql://...
+    include_tables: [campaigns, daily_metrics, audiences, channels]
+
+# MCP Servers — 通过 MCP 协议接入外部工具
+# 取消注释以启用，支持 stdio / http / sse 三种传输方式
+mcp_servers: {}
+  # Example: stdio transport (启动一个本地进程)
+  # filesystem:
+  #   transport: stdio
+  #   command: npx
+  #   args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+  #
+  # Example: http transport (连接远程 MCP 服务)
+  # remote_tools:
+  #   transport: http
+  #   url: http://localhost:9000/mcp
+
+# Sub Agents — 调用外部 Agent
+# 支持两种模式：agent_as_tool（HTTP 接口）和 a2a（A2A 协议）
+sub_agents: {}
+  # Agent as Tool 模式 — 通过 HTTP POST 调用，接口格式 {"message": "..."} → {"reply": "..."}
+  # data_analyst:
+  #   mode: agent_as_tool
+  #   description: "数据分析Agent，处理复杂SQL查询和多维度交叉分析"
+  #   endpoint: http://localhost:8001/chat
+  #
+  # A2A 协议模式 — 通过 Google A2A 标准协议调用
+  # crowd_selector:
+  #   mode: a2a
+  #   description: "人群圈选Agent，根据条件筛选目标用户群"
+  #   url: http://localhost:9001
+
+# Prompt 模板目录 — 所有 LLM prompt 从此目录加载，支持版本管理
+prompts:
+  dir: prompts
+
+# 超时配置 — 保护 graph 执行不会无限阻塞
+timeout:
+  graph_timeout: 300       # 整个 graph 执行超时（秒）
+  node_timeout: 120        # 单节点超时（秒）
+  worker_timeout: 60       # 单 Worker ReAct 循环超时（秒）
+
+# 动态 Worker — Router 可按需创建临时 Worker
+dynamic_workers:
+  enabled: true
+  max_dynamic_workers: 3   # 每次请求最多创建的动态 Worker 数
+  max_total_workers: 8     # 静态 + 动态 Worker 上限
+  # allowed_tools: []      # 动态 Worker 可用工具白名单（空=全部）
+
+server:
+  host: 0.0.0.0
+  port: 8000

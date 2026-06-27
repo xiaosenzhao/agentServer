@@ -1,0 +1,15 @@
+name: amap_notify
+version: 1.0.0
+description: "高德消息通知工具集 — 支持向运营人员发送站内信和推送通知"
+author: amap-team
+
+tools:
+  - name: send_notification
+    description: "向指定用户发送站内通知消息"
+    requires_approval: true
+  - name: list_notifications
+    description: "查询用户的通知列表"
+
+prompt: |
+  你可以使用通知工具向运营人员发送消息提醒。
+  发送通知属于写操作，需要用户确认后才会执行。

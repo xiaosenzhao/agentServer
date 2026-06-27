@@ -1,0 +1,24 @@
+version: "1.0"
+description: "对话摘要 — 压缩历史对话为简洁摘要，保留关键信息"
+variables:
+  - name: existing_part
+    description: "已有摘要（如有）"
+  - name: old_messages
+    description: "需要压缩的对话内容"
+  - name: max_tokens
+    description: "摘要最大字数"
+template: |
+  请将以下对话历史压缩为简洁的摘要。保留：
+  1. 用户的核心意图和关注点
+  2. 已确认的数据、结论、决策
+  3. 未解决的问题
+  4. 关键的业务上下文（投放计划名、指标数值等）
+
+  丢弃：寒暄、重复内容、工具调用的中间过程（只保留最终结论）。
+
+  {existing_part}
+
+  需要压缩的新对话内容：
+  {old_messages}
+
+  请输出更新后的摘要（不超过{max_tokens}字）：
